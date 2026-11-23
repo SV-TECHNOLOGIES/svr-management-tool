@@ -4,6 +4,7 @@ import { prisma } from '../utils/prisma';
 import { HttpError } from '../services/errors';
 import * as ws from '../services/workspace.service';
 import * as biz from '../services/business.service';
+import * as files from '../services/files.service';
 
 /**
  * MCP tools for managing the project portal from Claude (or any MCP client).
@@ -13,7 +14,19 @@ import * as biz from '../services/business.service';
 export type McpContext = {
   /** Admin the tools act as (notes, submissions, deliveries). */
   defaultAdminId?: string | null;
+  /** Public URL of the portal, used to link to pages (e.g. where to upload a brief). */
+  appUrl?: string;
 };
+
+const INSTRUCTIONS = `Project portal for MSc student project builds.
+
+New project workflow — after create_project, walk the user through these steps (ask, don't assume):
+1. Upload the project brief and the assignment brief: ask the user for them. They can upload on the project page (link in create_project / get_project), or give a public link (e.g. Google Drive) for upload_project_file.
+2. Read the assignment brief with read_project_file, find every submission deadline in it, show them to the user and confirm.
+3. Create the deliverables with create_deliverables_from_deadlines — each is due 3 days before its deadline and appears as a task in the Todo column of the My Work board.
+4. Enroll students with enroll_student.
+
+Deliverable tasks are updated (Todo / In progress / Blocked / Done) with update_task.`;
 
 const json = (data: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
@@ -110,7 +123,32 @@ const workspaceView = (w: Awaited<ReturnType<typeof ws.getStudentWorkspace>>) =>
 });
 
 export const createMcpServer = (ctx: McpContext = {}) => {
-  const server = new McpServer({ name: 'project-portal', version: '1.0.0' });
+  const server = new McpServer({ name: 'project-portal', version: '1.0.0' }, { instructions: INSTRUCTIONS });
+  const pageUrl = (projectId: string) => (ctx.appUrl ? `${ctx.appUrl.replace(/\/+$/, '')}/subjects/${projectId}` : null);
+
+  /** What is still missing on a project, as suggested next actions. */
+  const nextSteps = async (projectId: string) => {
+    const [p, fileRows, deliverables] = await Promise.all([
+      prisma.mscProject.findUnique({ where: { id: projectId }, select: { name: true, _count: { select: { students: true } } } }),
+      prisma.projectFile.findMany({ where: { mscProjectId: projectId }, select: { kind: true } }),
+      prisma.projectDeliverable.count({ where: { mscProjectId: projectId } }),
+    ]);
+    const has = (k: string) => fileRows.some((f) => f.kind === k);
+    const url = pageUrl(projectId);
+    const steps: string[] = [];
+    if (!has('PROJECT_BRIEF'))
+      steps.push(`Upload the project brief — ask the user for it.${url ? ` Upload page: ${url}` : ''} Or pass a public link to upload_project_file (kind PROJECT_BRIEF).`);
+    if (!has('ASSIGNMENT_BRIEF'))
+      steps.push(
+        `Ask the user for the assignment brief and upload it${url ? ` (${url})` : ''} or via upload_project_file (kind ASSIGNMENT_BRIEF). Then read it with read_project_file to pick out the deadlines.`
+      );
+    if (!deliverables)
+      steps.push(
+        'Create deliverables from the assignment deadlines with create_deliverables_from_deadlines (each due 3 days before its deadline; they appear in Todo on the My Work board). Confirm the deadlines with the user first.'
+      );
+    if (!p?._count.students) steps.push(`Enroll students in "${p?.name}" with enroll_student.`);
+    return steps;
+  };
 
   const admin = async (ref?: string) => {
     if (ref) return ws.resolveAdminId(ref);
@@ -195,8 +233,123 @@ export const createMcpServer = (ctx: McpContext = {}) => {
     'get_project',
     'Get a project: briefing, brief document, submission stages (what must be submitted), default sprint checklist and students.',
     { project: z.string().describe('Project name or id') },
-    async ({ project }) => ws.getProject((await ws.findProject(project)).id),
+    async ({ project }) => {
+      const p = await ws.getProject((await ws.findProject(project)).id);
+      return {
+        ...p,
+        files: await files.listProjectFiles(p.id),
+        projectPage: pageUrl(p.id),
+        suggestedNextSteps: await nextSteps(p.id),
+      };
+    },
     true
+  );
+
+  // ---------------------------------------------------------------- project files (S3)
+  const findFile = async (projectId: string, ref?: string, kind?: string) => {
+    const all = await files.listProjectFiles(projectId);
+    if (!all.length) {
+      throw new HttpError(404, `No files uploaded for this project yet. Ask the user to upload the brief${pageUrl(projectId) ? ` at ${pageUrl(projectId)}` : ''} or give a public link for upload_project_file.`);
+    }
+    const k = kind ? files.parseKind(kind) : undefined;
+    const pool = k ? all.filter((f) => f.kind === k) : all;
+    const f = ref
+      ? pool.find((x) => x.id === ref) || pool.find((x) => x.fileName.toLowerCase().includes(ref.toLowerCase()))
+      : pool[0];
+    if (!f) throw new HttpError(404, `File not found. Files: ${all.map((x) => `${x.fileName} (${x.kind})`).join(', ')}`);
+    return f;
+  };
+
+  tool(
+    'list_project_files',
+    'List documents uploaded for a project (project brief, assignment brief, others).',
+    { project: z.string() },
+    async ({ project }) => {
+      const p = await ws.findProject(project);
+      return { files: await files.listProjectFiles(p.id), viewOnWebsite: pageUrl(p.id) };
+    },
+    true
+  );
+
+  tool(
+    'read_project_file',
+    'Read the text of a project document — e.g. the assignment brief, to find its submission deadlines. Defaults to the newest assignment brief, else the newest file.',
+    {
+      project: z.string(),
+      file: z.string().optional().describe('File name (partial ok) or id'),
+      kind: ciEnum(['PROJECT_BRIEF', 'ASSIGNMENT_BRIEF', 'OTHER']).optional(),
+    },
+    async ({ project, file, kind }) => {
+      const p = await ws.findProject(project);
+      let f;
+      if (file || kind) f = await findFile(p.id, file, kind);
+      else {
+        const all = await files.listProjectFiles(p.id);
+        f = all.find((x) => x.kind === 'ASSIGNMENT_BRIEF') || (await findFile(p.id));
+      }
+      const { text } = await files.getText(f.id);
+      return {
+        file: f,
+        text: text || '(no text found — the file may be a scanned image; ask the user to type the deadlines)',
+        tip: 'To turn deadlines into deliverables, confirm them with the user, then call create_deliverables_from_deadlines.',
+      };
+    },
+    true
+  );
+
+  tool(
+    'upload_project_file',
+    'Store a document for a project from a public link (Google Drive / Docs share links work when shared "Anyone with the link"). Files attached in the chat cannot be passed here — send the user to the project page to upload those.',
+    {
+      project: z.string(),
+      url: z.string().describe('Public link to the file'),
+      kind: ciEnum(['PROJECT_BRIEF', 'ASSIGNMENT_BRIEF', 'OTHER']).default('PROJECT_BRIEF'),
+      fileName: z.string().optional(),
+      asAdmin,
+    },
+    async ({ project, url, kind, fileName, asAdmin: who }) => {
+      const p = await ws.findProject(project);
+      const f = await files.saveFromUrl(p.id, { url, kind, fileName }, await admin(who));
+      return { file: f, viewOnWebsite: pageUrl(p.id), suggestedNextSteps: await nextSteps(p.id) };
+    }
+  );
+
+  tool(
+    'delete_project_file',
+    'Delete a project document from storage.',
+    { project: z.string(), file: z.string().describe('File name (partial ok) or id') },
+    async ({ project, file }) => files.deleteFile((await findFile((await ws.findProject(project)).id, file)).id),
+    'destructive'
+  );
+
+  tool(
+    'create_deliverables_from_deadlines',
+    'Create project deliverables from assignment deadlines (usually read from the assignment brief). Each deliverable is due daysBefore (default 3) days before its deadline, gets a planned delivery per active student, and shows up as a task in Todo on the My Work board. Titles that already exist are skipped.',
+    {
+      project: z.string(),
+      deadlines: z
+        .array(
+          z.object({
+            title: z.string().describe('e.g. "Proposal", "Interim report", "Final dissertation"'),
+            deadline: z.string().describe('Assignment deadline, YYYY-MM-DD'),
+            description: z.string().optional(),
+          })
+        )
+        .min(1),
+      daysBefore: z.number().int().min(0).max(60).default(3),
+      assignTo: z.string().optional().describe('Admin name or email to own the deliverable tasks (default: unassigned)'),
+      asAdmin,
+    },
+    async ({ project, deadlines, daysBefore, assignTo, asAdmin: who }) => {
+      const p = await ws.findProject(project);
+      const out = await biz.createDeliverablesFromDeadlines(
+        p.id,
+        deadlines,
+        { daysBefore, assigneeAdminId: assignTo ? await ws.resolveAdminId(assignTo) : null },
+        await admin(who)
+      );
+      return { ...out, suggestedNextSteps: await nextSteps(p.id) };
+    }
   );
 
   tool(
@@ -259,7 +412,12 @@ export const createMcpServer = (ctx: McpContext = {}) => {
           submissionTemplateId: c.stageOrder ? stages.find((s) => s.order === c.stageOrder)?.id : null,
         });
       }
-      return ws.getProject(project.id);
+      return {
+        project: await ws.getProject(project.id),
+        projectPage: pageUrl(project.id),
+        suggestedNextSteps: await nextSteps(project.id),
+        note: 'Offer these next steps to the user now, starting with asking for the assignment brief.',
+      };
     }
   );
 

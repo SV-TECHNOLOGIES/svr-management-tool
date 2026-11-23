@@ -16,9 +16,13 @@ import {
   Users,
   Save,
   X,
+  CheckCircle2,
+  Circle,
+  Sparkles,
 } from "lucide-react";
 import {
   getMscProjectById,
+  getProjectDeliverables,
   updateMscProject,
   addStageTemplate,
   updateStageTemplate,
@@ -42,6 +46,8 @@ import { StudentsPanel } from "@/components/project/students-panel";
 import { DeliverablesPanel } from "@/components/project/deliverables-panel";
 import { ExpensesPanel } from "@/components/project/expenses-panel";
 import { FinancePanel } from "@/components/project/finance-panel";
+import { ProjectFiles } from "@/components/project/project-files";
+import type { ProjectFile } from "@/lib/api";
 
 const TABS = [
   { id: "setup", label: "Setup" },
@@ -178,7 +184,15 @@ export default function ProjectPage() {
   const [rebalance, setRebalance] = useState(true);
   const [tab, setTab] = useState<Tab>("setup");
   const [moneyKey, setMoneyKey] = useState(0);
+  const [files, setFiles] = useState<ProjectFile[] | null>(null);
+  const [deliverableCount, setDeliverableCount] = useState<number | null>(null);
   const showError = useCallback((m: string) => setError(m), []);
+
+  useEffect(() => {
+    getProjectDeliverables(id)
+      .then((d) => setDeliverableCount(d.length))
+      .catch(() => setDeliverableCount(null));
+  }, [id, tab]);
 
   const load = useCallback(async () => {
     try {
@@ -273,13 +287,65 @@ export default function ProjectPage() {
       )}
       {tab === "money" && <FinancePanel projectId={id} refreshKey={moneyKey} onError={showError} />}
 
+      {tab === "setup" && files !== null && deliverableCount !== null && (() => {
+        const steps = [
+          { done: files.some((f) => f.kind === "PROJECT_BRIEF"), label: "Upload the project brief", hint: "Documents section below" },
+          { done: files.some((f) => f.kind === "ASSIGNMENT_BRIEF"), label: "Upload the assignment brief", hint: "Its deadlines become deliverables" },
+          { done: deliverableCount > 0, label: "Create deliverables from the deadlines", hint: "Due 3 days before each deadline", go: "deliverables" as Tab },
+          { done: (project.students?.length || 0) > 0, label: "Enroll students", hint: "Each gets the stages, tasks and deliverables", go: "students" as Tab },
+        ];
+        if (steps.every((x) => x.done)) return null;
+        return (
+          <Card
+            title={
+              <span className="flex items-center gap-2">
+                <Sparkles size={18} className="text-primary" /> Next steps
+              </span>
+            }
+          >
+            <ol className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {steps.map((st) => (
+                <li key={st.label}>
+                  <button
+                    type="button"
+                    disabled={st.done || !st.go}
+                    onClick={() => st.go && setTab(st.go)}
+                    className={cn(
+                      "w-full flex items-start gap-3 rounded-xl border px-3 py-2.5 text-left",
+                      st.done ? "border-emerald-200 bg-emerald-50/50" : "border-slate-200 hover:border-primary/40 disabled:hover:border-slate-200"
+                    )}
+                  >
+                    {st.done ? <CheckCircle2 size={18} className="text-emerald-600 mt-0.5 shrink-0" /> : <Circle size={18} className="text-slate-300 mt-0.5 shrink-0" />}
+                    <span>
+                      <span className={cn("block text-sm font-semibold", st.done ? "text-slate-500 line-through" : "text-slate-800")}>{st.label}</span>
+                      <span className="block text-xs text-slate-500">{st.hint}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </Card>
+        );
+      })()}
+
       {tab === "setup" && (
       <>
+      {/* Documents (S3) */}
+      <Card
+        title={
+          <span className="flex items-center gap-2">
+            <BookText size={18} className="text-primary" /> Documents
+          </span>
+        }
+      >
+        <ProjectFiles projectId={id} onError={showError} onChange={setFiles} />
+      </Card>
+
       {/* Brief */}
       <Card
         title={
           <span className="flex items-center gap-2">
-            <BookText size={18} className="text-primary" /> Briefing / task document
+            <BookText size={18} className="text-primary" /> Briefing / task description
           </span>
         }
         action={

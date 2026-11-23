@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, Plus, ChevronLeft, ChevronRight, Trash2, Eye, Send, CalendarClock, PoundSterling, Hourglass, UserCheck } from "lucide-react";
+import { Loader2, Plus, ChevronLeft, ChevronRight, Trash2, Eye, Send, CalendarClock, PoundSterling, Hourglass, UserCheck, Package } from "lucide-react";
 import {
   getMyWork,
   createTask,
@@ -228,6 +228,15 @@ export default function MyWorkPage() {
                     onDragStart={() => setDragId(t.id)}
                     className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm cursor-grab active:cursor-grabbing"
                   >
+                    {t.deliverable && (
+                      <Link
+                        href={`/subjects/${t.project?.id}`}
+                        className="inline-flex items-center gap-1 mb-1.5 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 text-[11px] font-bold hover:bg-amber-100"
+                        title="Project deliverable: sent to students / total"
+                      >
+                        <Package size={11} /> Deliverable · {t.deliverable.delivered}/{t.deliverable.total} sent
+                      </Link>
+                    )}
                     <p className={cn("text-sm font-semibold text-slate-900", col === "DONE" && "line-through text-slate-400")}>{t.title}</p>
                     <p className="text-xs text-slate-500 mt-1">
                       {t.student ? (

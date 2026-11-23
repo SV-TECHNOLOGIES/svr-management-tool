@@ -62,6 +62,12 @@ enum ExpenseStatus {
   PAID
 }
 
+enum ProjectFileKind {
+  PROJECT_BRIEF // the shared project brief
+  ASSIGNMENT_BRIEF // the university assignment brief (deadlines come from here)
+  OTHER
+}
+
 enum PaymentStatus {
   PENDING
   RECEIVED
@@ -89,6 +95,7 @@ model Admin {
   deliveries          Delivery[]
   tasks               Task[]
   projectDeliverables ProjectDeliverable[]
+  projectFiles        ProjectFile[]
 }
 
 model AdminSplit {
@@ -122,6 +129,7 @@ model MscProject {
   taskTemplates       ProjectTaskTemplate[]
   deliverables        ProjectDeliverable[]
   tasks               Task[]
+  files               ProjectFile[]
   students            Student[]
   adminSplits         AdminSplit[]
   outsourcings        Outsourcing[] // project-wide (not tied to one student)
@@ -309,6 +317,26 @@ model ProjectDeliverable {
   mscProject     MscProject @relation(fields: [mscProjectId], references: [id], onDelete: Cascade)
   createdByAdmin Admin?     @relation(fields: [createdByAdminId], references: [id])
   deliveries     Delivery[]
+  task           Task? // the work item on the My Work board for preparing this deliverable
+
+  @@index([mscProjectId])
+}
+
+// A document stored in S3 for a project (brief, assignment brief, ...).
+model ProjectFile {
+  id                String          @id @default(cuid())
+  mscProjectId      String
+  kind              ProjectFileKind @default(PROJECT_BRIEF)
+  fileName          String
+  contentType       String
+  size              Int
+  s3Key             String          @unique
+  extractedText     String? // cached plain text (used by the MCP server to read deadlines)
+  uploadedByAdminId String?
+  createdAt         DateTime        @default(now())
+
+  mscProject      MscProject @relation(fields: [mscProjectId], references: [id], onDelete: Cascade)
+  uploadedByAdmin Admin?     @relation(fields: [uploadedByAdminId], references: [id])
 
   @@index([mscProjectId])
 }
@@ -344,24 +372,26 @@ model Delivery {
 // ---------------------------------------------------------------------------
 
 model Task {
-  id              String     @id @default(cuid())
-  studentId       String? // null = general work item (my work board)
-  mscProjectId    String? // project the task belongs to (set automatically from the student)
-  submissionId    String? // optional stage
-  title           String
-  description     String?
-  status          TaskStatus @default(TODO)
-  order           Int        @default(0)
-  dueDate         DateTime?
-  assigneeAdminId String?
-  completedAt     DateTime?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  id                   String     @id @default(cuid())
+  studentId            String? // null = general work item (my work board)
+  mscProjectId         String? // project the task belongs to (set automatically from the student)
+  submissionId         String? // optional stage
+  projectDeliverableId String?    @unique // set when this task tracks preparing a project deliverable
+  title                String
+  description          String?
+  status               TaskStatus @default(TODO)
+  order                Int        @default(0)
+  dueDate              DateTime?
+  assigneeAdminId      String?
+  completedAt          DateTime?
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
 
-  student       Student?    @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  mscProject    MscProject? @relation(fields: [mscProjectId], references: [id], onDelete: Cascade)
-  submission    Submission? @relation(fields: [submissionId], references: [id], onDelete: SetNull)
-  assigneeAdmin Admin?      @relation(fields: [assigneeAdminId], references: [id])
+  student            Student?            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  mscProject         MscProject?         @relation(fields: [mscProjectId], references: [id], onDelete: Cascade)
+  submission         Submission?         @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+  assigneeAdmin      Admin?              @relation(fields: [assigneeAdminId], references: [id])
+  projectDeliverable ProjectDeliverable? @relation(fields: [projectDeliverableId], references: [id], onDelete: Cascade)
 
   @@index([studentId])
   @@index([assigneeAdminId])

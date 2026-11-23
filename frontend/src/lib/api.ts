@@ -129,6 +129,66 @@ export const createProjectDeliverable = async (projectId: string, data: any) =>
   (await api.post(`/msc-projects/${projectId}/deliverables`, data)).data;
 export const updateProjectDeliverable = async (id: string, data: any) => (await api.put(`/deliverables/${id}`, data)).data;
 export const deleteProjectDeliverable = async (id: string) => (await api.delete(`/deliverables/${id}`)).data;
+export const createDeliverablesFromDeadlines = async (
+  projectId: string,
+  data: { deadlines: { title: string; deadline: string; description?: string }[]; daysBefore?: number }
+) => (await api.post(`/msc-projects/${projectId}/deliverables/from-deadlines`, data)).data;
+
+// ---------------------------------------------------------------------------
+// Project files (stored in S3)
+// ---------------------------------------------------------------------------
+export type ProjectFileKind = 'PROJECT_BRIEF' | 'ASSIGNMENT_BRIEF' | 'OTHER';
+export type ProjectFile = {
+  id: string;
+  kind: ProjectFileKind;
+  fileName: string;
+  contentType: string;
+  size: number;
+  viewer: 'pdf' | 'image' | 'text' | 'html';
+  createdAt: string;
+  uploadedBy: string | null;
+};
+export type FileView = {
+  id: string;
+  fileName: string;
+  contentType: string;
+  viewer: ProjectFile['viewer'];
+  url?: string;
+  html?: string;
+};
+export const FILE_ACCEPT = '.pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp';
+
+export const getProjectFiles = async (projectId: string): Promise<ProjectFile[]> =>
+  (await api.get(`/msc-projects/${projectId}/files`)).data;
+
+/** Upload straight to S3 with a pre-signed URL, then record the file. */
+export const uploadProjectFile = async (
+  projectId: string,
+  file: File,
+  kind: ProjectFileKind,
+  onProgress?: (pct: number) => void
+): Promise<ProjectFile> => {
+  const { key, contentType, uploadUrl } = (
+    await api.post(`/msc-projects/${projectId}/files/upload-url`, { fileName: file.name, contentType: file.type, size: file.size })
+  ).data;
+  // Plain axios (not `api`): S3 must not receive the portal's Authorization header.
+  try {
+    await axios.put(uploadUrl, file, {
+      headers: { 'Content-Type': contentType },
+      onUploadProgress: (e) => e.total && onProgress?.(Math.round((e.loaded / e.total) * 100)),
+    });
+  } catch (e: any) {
+    if (!e?.response) {
+      throw new Error('Upload to storage was blocked. Check the S3 bucket CORS settings allow this site.');
+    }
+    throw new Error(`Upload to storage failed (HTTP ${e.response.status}).`);
+  }
+  return (await api.post(`/msc-projects/${projectId}/files`, { key, fileName: file.name, contentType, kind })).data;
+};
+
+export const getFileView = async (id: string): Promise<FileView> => (await api.get(`/files/${id}/view`)).data;
+export const deleteProjectFile = async (id: string) => (await api.delete(`/files/${id}`)).data;
+
 export const markDeliverableSent = async (id: string, data: { studentIds?: string[]; channel?: string }) =>
   (await api.post(`/deliverables/${id}/mark-sent`, data)).data;
 

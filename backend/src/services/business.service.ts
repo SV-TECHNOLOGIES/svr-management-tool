@@ -108,6 +108,7 @@ export const listProjectDeliverables = async (mscProjectId: string) => {
         include: { student: { select: { id: true, name: true, status: true } }, links: true },
         orderBy: { student: { name: 'asc' } },
       },
+      task: { select: { id: true, status: true, assigneeAdmin: { select: { id: true, name: true } } } },
     },
     orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
   });
@@ -124,6 +125,7 @@ export const listProjectDeliverables = async (mscProjectId: string) => {
       delivered,
       total: active.length,
       overdue: !!d.dueDate && d.dueDate < now && delivered < active.length,
+      task: d.task, // work item on the My Work board
       students: d.deliveries.map((x) => ({
         deliveryId: x.id,
         studentId: x.student.id,
@@ -139,10 +141,19 @@ export const listProjectDeliverables = async (mscProjectId: string) => {
   });
 };
 
-/** Define a deliverable for a project; creates a PLANNED delivery for every active student. */
+/**
+ * Define a deliverable for a project; creates a PLANNED delivery for every active student
+ * and a task on the My Work board (Todo) for preparing it.
+ */
 export const createProjectDeliverable = async (
   mscProjectId: string,
-  input: { title: string; description?: string | null; dueDate?: string | Date | null; links?: LinkInput[] },
+  input: {
+    title: string;
+    description?: string | null;
+    dueDate?: string | Date | null;
+    links?: LinkInput[];
+    assigneeAdminId?: string | null;
+  },
   adminId?: string | null
 ) => {
   if (!input.title) throw badRequest('title is required');
@@ -156,6 +167,17 @@ export const createProjectDeliverable = async (
 
   const deliverable = await prisma.projectDeliverable.create({
     data: { mscProjectId, title: input.title, description: input.description || null, dueDate: due, createdByAdminId: adminId || null },
+  });
+  await prisma.task.create({
+    data: {
+      mscProjectId,
+      projectDeliverableId: deliverable.id,
+      title: input.title,
+      description: input.description || null,
+      dueDate: due,
+      assigneeAdminId: input.assigneeAdminId || null,
+      order: (await prisma.task.count({ where: { studentId: null } })) + 1,
+    },
   });
   for (const s of project.students) {
     await prisma.delivery.create({
@@ -171,6 +193,59 @@ export const createProjectDeliverable = async (
     });
   }
   return (await listProjectDeliverables(mscProjectId)).find((d) => d.id === deliverable.id);
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Parse "2026-12-15", "15 Dec 2026", ISO timestamps... → Date (dates without a time are taken as UTC midnight). */
+const parseDeadline = (v: string | Date) => {
+  const d = v instanceof Date ? v : new Date(/^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? `${v.trim()}T00:00:00Z` : v);
+  if (isNaN(d.getTime())) throw badRequest(`Cannot read the date "${String(v)}". Use YYYY-MM-DD.`);
+  return d;
+};
+
+/**
+ * Turn assignment deadlines (e.g. read from the assignment brief) into project deliverables,
+ * each due `daysBefore` days (default 3) ahead of its deadline. Deliverables whose title
+ * already exists in the project are skipped, so running it twice does not duplicate.
+ */
+export const createDeliverablesFromDeadlines = async (
+  mscProjectId: string,
+  deadlines: { title: string; deadline: string | Date; description?: string | null }[],
+  opts: { daysBefore?: number; assigneeAdminId?: string | null } = {},
+  adminId?: string | null
+) => {
+  if (!deadlines?.length) throw badRequest('Give at least one deadline');
+  const daysBefore = opts.daysBefore ?? 3;
+  const existing = await prisma.projectDeliverable.findMany({ where: { mscProjectId }, select: { title: true } });
+  const taken = new Set(existing.map((d) => d.title.trim().toLowerCase()));
+  const now = new Date();
+  const created: unknown[] = [];
+  const skipped: { title: string; reason: string }[] = [];
+
+  for (const item of deadlines) {
+    if (!item.title?.trim()) throw badRequest('Every deadline needs a title');
+    if (taken.has(item.title.trim().toLowerCase())) {
+      skipped.push({ title: item.title, reason: 'a deliverable with this title already exists' });
+      continue;
+    }
+    const deadline = parseDeadline(item.deadline);
+    const dueDate = new Date(deadline.getTime() - daysBefore * DAY_MS);
+    const note = `Assignment deadline: ${deadline.toISOString().slice(0, 10)} (deliverable due ${daysBefore} day${daysBefore === 1 ? '' : 's'} before).`;
+    const d = await createProjectDeliverable(
+      mscProjectId,
+      {
+        title: item.title.trim(),
+        description: item.description ? `${item.description}\n\n${note}` : note,
+        dueDate,
+        assigneeAdminId: opts.assigneeAdminId,
+      },
+      adminId
+    );
+    taken.add(item.title.trim().toLowerCase());
+    created.push({ ...d, assignmentDeadline: deadline, dueAlreadyPassed: dueDate < now });
+  }
+  return { daysBefore, created, skipped };
 };
 
 export const updateProjectDeliverable = async (
@@ -189,6 +264,10 @@ export const updateProjectDeliverable = async (
   await prisma.delivery.updateMany({
     where: { projectDeliverableId: id, status: DeliveryStatus.PLANNED },
     data: { title: d.title, description: d.description, scheduledFor: d.dueDate },
+  });
+  await prisma.task.updateMany({
+    where: { projectDeliverableId: id },
+    data: { title: d.title, description: d.description, dueDate: d.dueDate },
   });
   return d;
 };
@@ -222,6 +301,14 @@ export const markDeliverableSent = async (
         ...(opts.channel && { channel: opts.channel }),
         ...(rows.length && { links: { create: rows } }),
       },
+    });
+  }
+  // Sent to everyone → the deliverable's task on the board is done.
+  const remaining = await prisma.delivery.count({ where: { projectDeliverableId: id, status: DeliveryStatus.PLANNED } });
+  if (!remaining) {
+    await prisma.task.updateMany({
+      where: { projectDeliverableId: id, status: { not: 'DONE' } },
+      data: { status: 'DONE', completedAt: new Date() },
     });
   }
   return { updated: pending.length };
@@ -501,6 +588,9 @@ export const getMyWork = async (adminId: string, opts: { scope?: 'mine' | 'all' 
         student: { select: { id: true, name: true } },
         mscProject: { select: { id: true, name: true } },
         assigneeAdmin: { select: { id: true, name: true } },
+        projectDeliverable: {
+          select: { id: true, deliveries: { where: { student: activeStudent }, select: { status: true } } },
+        },
       },
       orderBy: [{ status: 'asc' }, { dueDate: 'asc' }, { order: 'asc' }],
     }),
@@ -554,6 +644,13 @@ export const getMyWork = async (adminId: string, opts: { scope?: 'mine' | 'all' 
       student: t.student,
       project: t.mscProject,
       assignee: t.assigneeAdmin,
+      deliverable: t.projectDeliverable
+        ? {
+            id: t.projectDeliverable.id,
+            delivered: t.projectDeliverable.deliveries.filter((x) => x.status !== 'PLANNED').length,
+            total: t.projectDeliverable.deliveries.length,
+          }
+        : null,
     })),
     toReview: toReview.map((s) => ({
       submissionId: s.id,

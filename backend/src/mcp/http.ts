@@ -3,7 +3,7 @@ import { Request, Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createMcpServer } from './server';
 import { verifyToken } from '../utils/auth';
-import { resourceMetadataUrl } from '../oauth/oauth';
+import { resourceMetadataUrl, baseUrl } from '../oauth/oauth';
 
 /**
  * Remote MCP endpoint (Streamable HTTP, stateless — works on serverless hosts).
@@ -39,7 +39,7 @@ export const mcpHttpHandler = async (req: Request, res: Response) => {
     return res.status(405).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
   }
 
-  const server = createMcpServer({ defaultAdminId: auth.adminId });
+  const server = createMcpServer({ defaultAdminId: auth.adminId, appUrl: process.env.APP_URL || baseUrl(req) });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
     transport.close();

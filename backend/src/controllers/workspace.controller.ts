@@ -3,6 +3,7 @@ import { AuthRequest } from '../middleware/auth';
 import { handle } from '../services/errors';
 import * as ws from '../services/workspace.service';
 import * as biz from '../services/business.service';
+import * as files from '../services/files.service';
 
 /**
  * Routes for project brief/templates, student workspace, links, deliveries,
@@ -86,6 +87,31 @@ r.post(
   '/deliverables/:id/mark-sent',
   handle('Failed to mark deliverable sent', async (req) => biz.markDeliverableSent(req.params.id, req.body || {}, await actor(req)))
 );
+
+r.post(
+  '/msc-projects/:id/deliverables/from-deadlines',
+  handle('Failed to create deliverables', async (req) =>
+    biz.createDeliverablesFromDeadlines(
+      req.params.id,
+      req.body?.deadlines,
+      { daysBefore: req.body?.daysBefore === undefined ? undefined : Number(req.body.daysBefore), assigneeAdminId: req.body?.assigneeAdminId },
+      await actor(req)
+    )
+  )
+);
+
+// --- Project files (S3: brief, assignment brief, ...) ---------------------------
+r.get('/msc-projects/:id/files', handle('Failed to load files', (req) => files.listProjectFiles(req.params.id)));
+r.post('/msc-projects/:id/files/upload-url', handle('Failed to start upload', (req) => files.createUpload(req.params.id, req.body || {})));
+r.post(
+  '/msc-projects/:id/files',
+  handle('Failed to save file', async (req, res) => {
+    res.status(201);
+    return files.completeUpload(req.params.id, req.body || {}, await actor(req));
+  })
+);
+r.get('/files/:id/view', handle('Failed to open file', (req) => files.getView(req.params.id)));
+r.delete('/files/:id', handle('Failed to delete file', (req) => files.deleteFile(req.params.id)));
 
 // --- Outsourcing / expenses -----------------------------------------------------
 r.get(
