@@ -1,0 +1,39 @@
+# AWS Amplify Hosting — single app serving the Next.js frontend AND the Express API.
+# The API runs inside Next via frontend/src/pages/api/[...path].ts (same domain, /api/*).
+#
+# Amplify console setup (Hosting → Environment variables):
+#   AMPLIFY_MONOREPO_APP_ROOT = frontend
+#   DATABASE_URL   = postgresql://...rds.amazonaws.com:5432/postgres?schema=svr_internal&sslmode=require&connection_limit=1&pool_timeout=20
+#   JWT_SECRET     = <same value as backend/.env>
+#   MCP_API_TOKEN  = <same value as backend/.env>
+# Region: deploy the app in ap-south-1 (same region as the RDS database).
+version: 1
+applications:
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm use 20
+            # Backend dependencies + Prisma client (the API code is compiled into the Next build)
+            - (cd ../backend && npm ci && npx prisma generate)
+            # Apply pending database migrations to RDS before the new code goes live
+            - (cd ../backend && npx prisma migrate deploy)
+            - npm ci
+        build:
+          commands:
+            # Amplify only exposes console env vars at build time; write the ones the
+            # server needs at runtime into .env.production so Next loads them.
+            - env | grep -E '^(DATABASE_URL|JWT_SECRET|MCP_API_TOKEN)=' >> .env.production
+            # Frontend calls the API on the same domain.
+            - echo "NEXT_PUBLIC_API_URL=/api" >> .env.production
+            - npm run build
+      artifacts:
+        baseDirectory: .next
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*
+          - ../backend/node_modules/**/*
+          - .next/cache/**/*

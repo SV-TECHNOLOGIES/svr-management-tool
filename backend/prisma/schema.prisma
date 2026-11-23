@@ -1,5 +1,7 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // "rhel-openssl-3.0.x" = Amazon Linux 2023 (AWS Amplify build image and its SSR compute).
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 datasource db {

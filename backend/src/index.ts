@@ -127,7 +127,9 @@ app.get('/api/dashboard/stats', getDashboardStats);
 app.get('/api/dashboard/deadlines', getUpcomingDeadlines);
 app.get('/api/dashboard/updates', getRecentUpdates);
 
-if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {
+// Don't open a port when hosted inside another server: Vercel functions, or the
+// Next.js app (frontend/src/pages/api/[...path].ts) used for the single Amplify deploy.
+if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL && !process.env.NEXT_RUNTIME) {
   app.listen(PORT, () => {
     console.log(`Backend server running on port ${PORT}`);
   });
