@@ -8,7 +8,11 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "moduleResolution": "node"
+    "moduleResolution": "node",
+    // "node" resolution ignores package "exports"; point TypeScript at the subpath's types.
+    "paths": {
+      "data-api-client/compat/prisma": ["./node_modules/data-api-client/dist/compat/prisma.d.ts"]
+    }
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules"]

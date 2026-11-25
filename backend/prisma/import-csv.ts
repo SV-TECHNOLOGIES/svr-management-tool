@@ -12,10 +12,12 @@
 import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
-import { LinkType, PrismaClient } from '@prisma/client';
+import { LinkType } from '@prisma/client';
 
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
-const prisma = new PrismaClient();
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { createPrismaClient } = require('../src/utils/prisma') as typeof import('../src/utils/prisma');
+const prisma = createPrismaClient();
 
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];

@@ -1,9 +1,10 @@
-import { PrismaClient, Role, StudentStatus, SubmissionStatus, PaymentStatus } from '@prisma/client';
+import { Role, StudentStatus, SubmissionStatus, PaymentStatus } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import fs from 'fs';
 import path from 'path';
+import { createPrismaClient } from '../src/utils/prisma';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   console.log('Reading seed.json file...');

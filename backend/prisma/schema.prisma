@@ -1,12 +1,11 @@
 generator client {
-  provider      = "prisma-client-js"
-  // "rhel-openssl-3.0.x" = Amazon Linux 2023 (AWS Amplify build image and its SSR compute).
-  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+  provider = "prisma-client-js"
 }
 
+// The connection URL lives in prisma.config.ts (Prisma 7); the runtime connection is
+// chosen in src/utils/prisma.ts.
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 enum Role {

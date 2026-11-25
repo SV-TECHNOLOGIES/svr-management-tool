@@ -10,6 +10,14 @@
 #   S3_REGION      = ap-south-1
 #   S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY = keys of an IAM user limited to that bucket
 #     (or leave them out and give the Amplify app a compute role with S3 access)
+#   Optional (Aurora only): run queries over the RDS Data API instead of a direct connection.
+#   If either ARN is missing, the app connects to DATABASE_URL directly as before.
+#   DATA_API_RESOURCE_ARN = arn:aws:rds:<region>:<account>:cluster:<cluster-id>
+#   DATA_API_SECRET_ARN   = arn:aws:secretsmanager:<region>:<account>:secret:<name>
+#   DATA_API_DATABASE / DATA_API_SCHEMA = optional, default to the values in DATABASE_URL
+#   The compute role needs rds-data:ExecuteStatement, BeginTransaction, CommitTransaction,
+#   RollbackTransaction and secretsmanager:GetSecretValue on that secret.
+#   DATABASE_URL is still required: `prisma migrate deploy` needs a direct connection.
 # Region: deploy the app in ap-south-1 (same region as the RDS database).
 version: 1
 applications:
@@ -28,7 +36,7 @@ applications:
           commands:
             # Amplify only exposes console env vars at build time; write the ones the
             # server needs at runtime into .env.production so Next loads them.
-            - env | grep -E '^(DATABASE_URL|JWT_SECRET|MCP_API_TOKEN|S3_BUCKET|S3_REGION|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|APP_URL)=' >> .env.production
+            - env | grep -E '^(DATABASE_URL|JWT_SECRET|MCP_API_TOKEN|S3_BUCKET|S3_REGION|S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY|APP_URL|DATA_API_RESOURCE_ARN|DATA_API_SECRET_ARN|DATA_API_DATABASE|DATA_API_SCHEMA|DATA_API_REGION)=' >> .env.production
             # Frontend calls the API on the same domain.
             - echo "NEXT_PUBLIC_API_URL=/api" >> .env.production
             - npm run build
