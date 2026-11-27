@@ -30,7 +30,7 @@ applications:
             # Backend dependencies + Prisma client (the API code is compiled into the Next build)
             - (cd ../backend && npm ci && npx prisma generate)
             # Apply pending database migrations to RDS before the new code goes live
-            - (cd ../backend && npx prisma migrate deploy)
+            # - (cd ../backend && npx prisma migrate deploy)
             - npm ci
         build:
           commands:
